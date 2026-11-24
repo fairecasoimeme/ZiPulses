@@ -348,6 +348,13 @@ Normalement, le nouveau coefficient doit s'appliquer correctement.
 
 ## Changelog
 
+### Version 0012.3
+
+**Pre-release for testing.** Goal: the index is always sent, even if the Zigbee stack runs out of message buffers.
+
+* Safety restart when the ZCL message buffers stay full: on the bench, the 5 buffers ended up held and the index could no longer be sent (ZPS error 0x81, no free APDU) until the device was reset. If no buffer can be allocated again at least 60 s after a first failure, the device saves its counter and restarts; it stays on the network, no new pairing, and no pulse is lost. A brief full pool (full report) does not trigger it
+* Debug build: free ZCL buffers printed at each timer wake, and the content of each used buffer when none is left, to find the frames that are never released
+
 ### Version 0012.2
 
 **Pre-release for testing.** Goal: a coordinator interview without lost messages, and less radio time at the end of pairing.

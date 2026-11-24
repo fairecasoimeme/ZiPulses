@@ -51,6 +51,7 @@
 #include "app_zlo_sensor_node.h"
 #include "app_nwk_event_handler.h"
 #include "app_events.h"
+#include "fsl_reset.h"
 
 /****************************************************************************/
 /***        Macro Definitions                                             ***/
@@ -254,6 +255,132 @@ extern uint32_t OSA_TimeGetMsec(void);
  * stack's attempts, so past it the frame is over and is given up. */
 #define INDEX_ACK_MAX_MS   10000UL
 
+/* Debug: view of the ZCL APDU pool (layout of pdum_gen.c, generated) */
+typedef struct
+{
+    uint8 *au8Storage;
+    uint16 u16Size;
+    uint16 u16NextAPduInstIdx;
+    uint16 u16APduIdx;
+} tsDbgAPduInstance;
+typedef struct
+{
+    tsDbgAPduInstance *psAPduInstances;
+    uint16 u16FreeListHeadIdx;
+    uint16 u16Size;
+    uint16 u16NumInstances;
+} tsDbgAPdu;
+#define psDbgZclPool ((const tsDbgAPdu *)(const void *)&pdum_apduZCL)
+
+/****************************************************************************
+ *
+ * NAME: vDbgZclApduPool
+ *
+ * DESCRIPTION:
+ * Debug build only: number of free ZCL APDUs and, with bDump, the first
+ * bytes of every instance in use (ZCL header + payload), to see which frames
+ * keep the pool full.
+ *
+ ****************************************************************************/
+PUBLIC void vDbgZclApduPool(bool_t bDump)
+{
+    if (TRACE_REPORT)
+    {
+        uint16 u16Num = psDbgZclPool->u16NumInstances;
+        uint8 au8Free[8] = {0};
+        uint16 u16Idx = psDbgZclPool->u16FreeListHeadIdx;
+        uint16 u16NbFree = 0;
+        uint16 i, j;
+
+        /* Walk the free list (bounded: a corrupted chain must not loop) */
+        while ((u16Idx < u16Num) && (u16Idx < 8) && !au8Free[u16Idx] && (u16NbFree < u16Num))
+        {
+            au8Free[u16Idx] = 1;
+            u16NbFree++;
+            u16Idx = psDbgZclPool->psAPduInstances[u16Idx].u16NextAPduInstIdx;
+        }
+        DBG_vPrintf(TRACE_REPORT, "\r\nAPDU: ZCL free %d/%d (head %d)", u16NbFree, u16Num,
+                    psDbgZclPool->u16FreeListHeadIdx);
+        if (bDump)
+        {
+            for (i = 0; (i < u16Num) && (i < 8); i++)
+            {
+                tsDbgAPduInstance *psInst = &psDbgZclPool->psAPduInstances[i];
+                DBG_vPrintf(TRACE_REPORT, "\r\nAPDU: [%d] %s size %d:", i, au8Free[i] ? "free" : "USED",
+                            psInst->u16Size);
+                for (j = 0; (j < psInst->u16Size) && (j < 16); j++)
+                {
+                    DBG_vPrintf(TRACE_REPORT, " %02x", psInst->au8Storage[j]);
+                }
+            }
+        }
+    }
+}
+
+/* ZCL APDU pool exhausted for good (frames never released by the stack): the
+ * index can no longer be sent until the device restarts. The pool can also be
+ * full for a moment without any leak (full report: 4 frames at once, plus a
+ * received frame), so the device restarts only when the allocation still fails
+ * at least APDU_STUCK_RESET_S seconds of wake periods after the first failure. */
+#define APDU_STUCK_RESET_S   60UL
+PRIVATE bool_t bApduAllocFailed = FALSE;      /* failure not yet cleared by a success */
+PRIVATE uint32 u32SecondsSinceApduFail = 0;   /* wake periods elapsed since that failure */
+
+/****************************************************************************
+ *
+ * NAME: vApduAllocResult
+ *
+ * DESCRIPTION:
+ * Result of every ZCL APDU allocation made for a report. A success clears the
+ * failure; a failure that persists APDU_STUCK_RESET_S after the first one
+ * saves the counter and restarts the device (network kept, no new pairing).
+ *
+ ****************************************************************************/
+PRIVATE void vApduAllocResult(bool_t bSuccess)
+{
+    if (bSuccess)
+    {
+        bApduAllocFailed = FALSE;
+        u32SecondsSinceApduFail = 0;
+        return;
+    }
+    vDbgZclApduPool(TRUE);
+    if (!bApduAllocFailed)
+    {
+        bApduAllocFailed = TRUE;
+        u32SecondsSinceApduFail = 0;
+        DBG_vPrintf(TRACE_REPORT, "\r\nREPORT: no ZCL APDU, restart if still none in %d s", APDU_STUCK_RESET_S);
+        return;
+    }
+    if (u32SecondsSinceApduFail >= APDU_STUCK_RESET_S)
+    {
+        DBG_vPrintf(TRUE, "\r\n!!! REPORT: ZCL APDU pool still full after %d s, saving counter and restarting !!!",
+                    u32SecondsSinceApduFail);
+        /* No pulse lost: the index must never go back after the restart */
+        PDM_eSaveRecordData(PDM_ID_APP_COUNTER, &sDeviceCounter, sizeof(tsDeviceCounter));
+        __disable_irq();
+        RESET_SystemReset();
+    }
+}
+
+/****************************************************************************
+ *
+ * NAME: vApduPoolWakeTick
+ *
+ * DESCRIPTION:
+ * Called at each timer wake with the period just slept: time elapsed since
+ * the first allocation failure (debug build: pool usage trace).
+ *
+ ****************************************************************************/
+PUBLIC void vApduPoolWakeTick(uint32 u32PeriodS)
+{
+    if (bApduAllocFailed)
+    {
+        u32SecondsSinceApduFail += u32PeriodS;
+    }
+    vDbgZclApduPool(FALSE);
+}
+
 /****************************************************************************
  *
  * NAME: vSendImmediateIndexReport
@@ -296,10 +423,12 @@ PUBLIC void vSendImmediateIndexReport(void)
 	if(myPDUM_thAPduInstance == PDUM_INVALID_HANDLE)
 	{
 		DBG_vPrintf(TRACE_REPORT, "\r\nREPORT: hZCL_AllocateAPduInstance() == PDUM_INVALID_HANDLE, ERROR!");
+        vApduAllocResult(FALSE);
 	}
 	/* Got buffer ? */
 	else
 	{
+		vApduAllocResult(TRUE);
 		/* Coordinator, with APS ACK */
 		sDestinationAddress.eAddressMode = E_ZCL_AM_SHORT;
 		sDestinationAddress.uAddress.u16DestinationAddress = 0x0000;
@@ -495,8 +624,10 @@ PRIVATE void vSendSingleAttributeReport(tsZCL_Address *psDestinationAddress,
     if(myPDUM_thAPduInstance == PDUM_INVALID_HANDLE)
     {
         DBG_vPrintf(TRACE_REPORT, "\r\nREPORT: hZCL_AllocateAPduInstance() == PDUM_INVALID_HANDLE, ERROR!");
+        vApduAllocResult(FALSE);
         return;
     }
+    vApduAllocResult(TRUE);
 
     /* Attempt to send */
     eStatus = eZCL_ReportAttribute(psDestinationAddress,

@@ -65,6 +65,8 @@ PUBLIC void vSaveReportableRecord(uint16 u16ClusterID, tsZCL_AttributeReportingC
 PUBLIC void vSendImmediateIndexReport(void);
 PUBLIC void vIndexAckReceived(uint8 u8Status);
 PUBLIC void vIndexAckWakeTick(void);
+PUBLIC void vDbgZclApduPool(bool_t bDump);
+PUBLIC void vApduPoolWakeTick(uint32 u32PeriodS);
 PUBLIC bool_t bIndexAckWaitActive(void);
 PUBLIC bool_t bIndexNotConfirmed(void);
 PUBLIC void vSendImmediateAllReport(void);
