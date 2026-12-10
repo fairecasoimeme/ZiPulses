@@ -112,7 +112,7 @@ Tout d'abord, il faut vérifier que le Switch alimentation (visible [ici](#face-
 Ensuite, il faut brancher sur les connecteurs d'alimentation noté **VIN** et **GND**, les fils d'alimentation.  
 ⚠️ **La tension aux bornes doit être comprise entre 5 et 12 VDC.**
 
-⚠️  **A partir de la version HW v2.0 (v0.7 sur PCB), il est possible d'utiliser les bornes pour brancher des piles (pas de surconsommations lié au régulateur)**  
+⚠️  **Piles sur le bornier (à partir de HW v2.0, v0.7 sur PCB) : en mode REG, le bornier passe par le régulateur puis par une diode, qui fait perdre quelques centaines de mV. Le module ne démarre plus de façon fiable sous environ 3,0 V sur VIN : 2 piles alcalines ne suffisent donc pas. Voir [Alimentation sur piles externes](#alimentation-sur-piles-externes).**  
 
 #### Réglage du mode d'alimentation (pile ou secteur)
 Le module ne sait pas détecter seul s'il est alimenté par le bornier ou par une pile : il se règle depuis zigbee2mqtt. Par défaut, il fonctionne en mode pile, comme avant (consommation minimale).
@@ -124,11 +124,23 @@ Le réglage passe par l'attribut standard `BatterySize` du cluster Power Configu
 Tout d'abord, il faut vérifier que le Switch alimentation (visible [ici](#face-2)) est bien positionné sur **BAT** (comme Battery)  
 Ensuite, il faut introduire une pile de type (CR2450 ou CR2477 selon version) dans l'emplacement en respectant la polarité. (+ en haut et - en bas)
 
-#### Alimentation externe (custom) - pour la V0.5
+#### Alimentation sur piles externes
 
-Il y a une possibilité d'utiliser les plots de programmation pour alimenter le ZiPulses. Vous pouvez utiliser un autre support de pile branché sur le plot 3v3 et GND du port de programmation. Dans ce mode là, a position du switch REG/BAT n'a pas d'incidence.
+Pour plus d'autonomie, on peut remplacer la pile bouton par un support de piles externe. Deux branchements sont possibles :
 
-Exemple de piles avec support : 
+**1. Sur le bornier VIN / GND, switch sur REG** (sans soudure)
+* 3 piles alcalines AA (LR6) en série : 4,5 V neuves, encore environ 3,0 V à 1,0 V par pile, donc presque toute la capacité est utilisée. C'est la solution la plus simple.
+* 2 piles lithium AA (Li-FeS2) en série : fonctionne, leur tension reste stable autour de 3,2 à 3,6 V et elles supportent bien le froid, mais avec peu de marge en fin de vie (le module s'arrête quand elles passent sous environ 3,0 V).
+* **2 piles alcalines ne suffisent pas** (voir la remarque ci-dessus sur la diode).
+* Le module mesure sa propre alimentation après le régulateur : la tension annoncée reste vers 3,0 V (100 %) jusqu'à ce que les piles soient presque vides, puis il s'arrête en peu de temps, sans prévenir avant.
+
+**2. En direct, sans régulateur, switch sur BAT et sans pile bouton** (solution conseillée pour 2 piles)
+* Brancher le support sur les contacts de la pile bouton (+ en haut, - en bas) ou sur les plots **3V3** et **GND** du port de programmation.
+* La puce est alimentée directement par les piles et fonctionne jusqu'à environ 2 V : la capacité est presque entièrement utilisée, sans la consommation du régulateur, et la tension / le pourcentage annoncés sont bien ceux des piles.
+* ⚠️ **3,6 V MAXIMUM** : 2 piles alcalines ou une CR123A conviennent. **Pas 2 piles lithium AA** (environ 1,8 V chacune neuves, donc à la limite ou au-dessus des 3,6 V), et jamais 3 piles.
+* ⚠️ Ne jamais mettre la pile bouton en même temps qu'une alimentation externe.
+
+Exemple de piles avec support (branchement en direct) : 
 * Soit 2 piles LR6 AA en série (env 1500mAh) [support](https://www.lextronic.fr/boitier-coupleur-pour-2-piles-aaa-lr3-64605.html)   
 * Soit 2 piles LR14 en série (env 8000mAh)  [support](https://www.conrad.fr/fr/p/support-de-pile-2x-lr14-c-goobay-45834-raccordement-a-souder-l-x-l-x-h-62-x-56-x-23-mm-615668.html?refresh=true)  
 * Soit 2 piles LR20 en série (env 16000 mAh)  [support](https://fr.aliexpress.com/item/32235908591.html)  
@@ -141,7 +153,7 @@ Bien entendu, les capacités dépendent des marques, de l'environnement et du ty
 
 Sachant que la pile CR2450 d'origine contient environ 500mAh, vous pouvez calculer (en fonction de vos utilisations) l'autonomie du ZiPulses avec vos nouvelles piles
 
-⚠️  **Avec la version 2 (v0.7 sur PCB), il est désormais possible d'utiliser ces supports avec les bornes classiques VIN et GND de l'appareil**
+Sur le bornier VIN / GND (switch sur REG), prendre une pile de plus : 3 piles alcalines en série au lieu de 2 (voir ci-dessus).
 
 ### Impulsions
 Le ZiPulses est en mesure de détecter les impulsions (créneau bas) à partir de 20ms environ. (à partir du firmware V5.0)
@@ -352,7 +364,7 @@ Normalement, le nouveau coefficient doit s'appliquer correctement.
 
 **Pre-release for testing.** Goal: the index is always sent, even if the Zigbee stack runs out of message buffers.
 
-* Safety restart when the ZCL message buffers stay full: on the bench, the 5 buffers ended up held and the index could no longer be sent (ZPS error 0x81, no free APDU) until the device was reset. If no buffer can be allocated again at least 60 s after a first failure, the device saves its counter and restarts; it stays on the network, no new pairing, and no pulse is lost. A brief full pool (full report) does not trigger it
+* Safety restart when the ZCL message buffers stay full: on the bench, the 5 buffers ended up held and the index could no longer be sent (ZPS error 0x81, no free APDU) until the device was reset. If no buffer can be allocated again at least 60 s after a first failure, the device saves its counter and restarts; it stays on the network, no new pairing, and the counted index is kept (a pulse arriving during the restart itself can be missed). The restart comes at the next failed send: about one minute later if the index changed, up to about 4 h without pulses (second full report). A brief full pool (full report) does not trigger it. The cause of the held buffers is not found yet
 * Debug build: free ZCL buffers printed at each timer wake, and the content of each used buffer when none is left, to find the frames that are never released
 
 ### Version 0012.2
