@@ -199,6 +199,8 @@ Voici les différentes possibilités :
 Tout d'abord, il faut dévisser le boitier afin de sortir la carte électronique.
 Ensuite, il faut brancher le module USB TTL (CP2102 dans l'exemple) sur le **ZiPulses** comme sur la photo. 
 
+⚠️ **Les broches se relient à celles de même nom : RX sur RX, TX sur TX, GND sur GND et 3V3 sur 3V3** (et non RX sur TX comme c'est l'usage en UART). Si RX et TX sont croisés, l'outil de flashage affiche `Error opening connection: Read error`.  
+
 <img src="https://github.com/fairecasoimeme/ZiPulses/blob/master/Doc/photos/ZiPulses_update.jpg" width="400">  
 <img src="https://github.com/fairecasoimeme/ZiPulses/blob/master/Doc/photos/ZiPulses_update_legend.jpg" width="400"> 
 
